@@ -1,0 +1,1852 @@
+name: Compilar APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+            - name: Aceptar licencias Android
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true 
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Crear proyecto
+        run: |
+          set -e
+          mkdir -p app app/src/main app/src/main/java/mx/escorcia/isla app/src/main/res/drawable
+          cat > settings.gradle.kts <<'EOF_0'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "IslaDinamica"
+          include(":app")
+          EOF_0
+          cat > build.gradle.kts <<'EOF_1'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_1
+          cat > gradle.properties <<'EOF_2'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF_2
+          cat > app/build.gradle.kts <<'EOF_3'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "mx.escorcia.isla"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "mx.escorcia.isla"
+                  minSdk = 26
+                  targetSdk = 33
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF_3
+          cat > app/src/main/AndroidManifest.xml <<'EOF_4'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="Isla Dinámica"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".IslandService"
+                      android:exported="false" />
+
+                  <service
+                      android:name=".NotifService"
+                      android:exported="true"
+                      android:label="Isla Dinámica"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.service.notification.NotificationListenerService" />
+                      </intent-filter>
+                  </service>
+
+                  <receiver
+                      android:name=".BootReceiver"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                      </intent-filter>
+                  </receiver>
+              </application>
+          </manifest>
+          EOF_4
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_5'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#0B0B0F"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M36,46h36a8,8 0 0 1 0,16h-36a8,8 0 0 1 0,-16z" />
+          </vector>
+          EOF_5
+          cat > app/src/main/res/drawable/ic_stat.xml <<'EOF_6'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M5,9h14a3,3 0 0 1 0,6h-14a3,3 0 0 1 0,-6z" />
+          </vector>
+          EOF_6
+          cat > app/src/main/java/mx/escorcia/isla/BootReceiver.kt <<'EOF_7'
+          package mx.escorcia.isla
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.provider.Settings
+
+          class BootReceiver : BroadcastReceiver() {
+              override fun onReceive(c: Context, i: Intent) {
+                  if (i.action == Intent.ACTION_BOOT_COMPLETED && Prefs.enabled(c) && Settings.canDrawOverlays(c)) {
+                      try {
+                          c.startForegroundService(Intent(c, IslandService::class.java))
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+          }
+          EOF_7
+          cat > app/src/main/java/mx/escorcia/isla/IslandController.kt <<'EOF_8'
+          package mx.escorcia.isla
+
+          import android.content.Context
+          import android.content.res.Configuration
+          import android.graphics.PixelFormat
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+          import kotlin.math.min
+
+          class IslandController(private val ctx: Context, private val wm: WindowManager) : IslandView.Host {
+
+              private val h = Handler(Looper.getMainLooper())
+              private val d = ctx.resources.displayMetrics.density
+              private val view = IslandView(ctx, this)
+              private var attached = false
+
+              private val live = LinkedHashMap<String, IslandEvent>()
+              private val queue = ArrayDeque<IslandEvent>()
+              private var flash: IslandEvent? = null
+              private var shown: IslandEvent? = null
+              private var manualUntil = 0L
+              private var expandUntil = 0L
+              private var ticking = false
+
+              private val lp = WindowManager.LayoutParams(
+                  WindowManager.LayoutParams.WRAP_CONTENT,
+                  WindowManager.LayoutParams.WRAP_CONTENT,
+                  WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                  PixelFormat.TRANSLUCENT
+              )
+
+              private val endFlashR = Runnable {
+                  flash = null
+                  refresh()
+                  h.postDelayed({ nextFlash() }, 380)
+              }
+
+              private val tickR = object : Runnable {
+                  override fun run() {
+                      view.tick()
+                      if (ticking) h.postDelayed(this, 1000)
+                  }
+              }
+
+              init {
+                  lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                  lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                  lp.title = "IslaDinamica"
+                  sizes()
+              }
+
+              private fun px(v: Int) = (v * d).toInt()
+
+              private fun sizes() {
+                  val dm = ctx.resources.displayMetrics
+                  val cw = px(Prefs.width(ctx))
+                  val ch = px(Prefs.height(ctx))
+                  val mw = min(dm.widthPixels - px(16), px(372))
+                  view.configure(cw, ch, mw)
+                  lp.y = px(Prefs.yOffset(ctx))
+                  if (attached) {
+                      try {
+                          wm.updateViewLayout(view, lp)
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              fun reconfigure() {
+                  sizes()
+                  if (shown != null) refresh()
+              }
+
+              private fun keyOf(k: Kind): String = when (k) {
+                  Kind.CALL -> "call"
+                  Kind.MESSAGE -> "msg"
+                  Kind.TIMER -> "timer"
+                  Kind.MUSIC -> "music"
+                  Kind.PROGRESS -> "progress"
+                  Kind.CHARGE -> "charge"
+                  Kind.SYSTEM -> "system"
+              }
+
+              fun onEvent(e: IslandEvent) {
+                  if (!e.key.startsWith("demo:") && !Prefs.on(ctx, keyOf(e.kind))) return
+                  if (e.persistent) {
+                      live[e.key] = e
+                      if (e.expandMs > 0) {
+                          expandUntil = System.currentTimeMillis() + e.expandMs
+                          h.postDelayed({ refresh() }, e.expandMs + 40)
+                      }
+                      refresh()
+                  } else {
+                      if (flash?.key == e.key) {
+                          flash = e
+                          scheduleFlashEnd(e)
+                          refresh()
+                      } else {
+                          queue.removeAll { it.key == e.key }
+                          queue.addLast(e)
+                          if (flash == null) nextFlash()
+                      }
+                  }
+              }
+
+              fun onEnd(key: String) {
+                  var changed = live.remove(key) != null
+                  queue.removeAll { it.key == key }
+                  if (flash?.key == key) {
+                      h.removeCallbacks(endFlashR)
+                      flash = null
+                      changed = true
+                      h.postDelayed({ nextFlash() }, 320)
+                  }
+                  if (changed) refresh()
+              }
+
+              private fun nextFlash() {
+                  if (flash != null) return
+                  val e = queue.removeFirstOrNull() ?: return
+                  flash = e
+                  refresh()
+                  scheduleFlashEnd(e)
+              }
+
+              private fun scheduleFlashEnd(e: IslandEvent) {
+                  h.removeCallbacks(endFlashR)
+                  h.postDelayed(endFlashR, if (e.expandMs > 1800L) e.expandMs else 1800L)
+              }
+
+              private fun current(): IslandEvent? {
+                  val sticky = live.values.filter { it.sticky }.maxByOrNull { it.kind.priority }
+                  return sticky ?: flash ?: live.values.maxByOrNull { it.kind.priority }
+              }
+
+              private fun refresh() {
+                  val now = System.currentTimeMillis()
+                  val t = current()
+                  if (t == null) {
+                      shown = null
+                      ticking = false
+                      h.removeCallbacks(tickR)
+                      hideView()
+                      return
+                  }
+                  if (!ensureAttached()) return
+                  shown = t
+                  val exp = t.sticky || flash?.key == t.key || now < manualUntil || now < expandUntil
+                  view.render(t, exp)
+                  if (!ticking) {
+                      ticking = true
+                      h.postDelayed(tickR, 1000)
+                  }
+              }
+
+              private fun ensureAttached(): Boolean {
+                  if (attached) return true
+                  sizes()
+                  return try {
+                      wm.addView(view, lp)
+                      attached = true
+                      val land = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                      view.visibility = if (land) View.GONE else View.VISIBLE
+                      true
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+
+              private fun hideView() {
+                  if (!attached) return
+                  view.hide {
+                      if (shown == null) removeNow()
+                  }
+              }
+
+              private fun removeNow() {
+                  if (!attached) return
+                  try {
+                      wm.removeViewImmediate(view)
+                  } catch (e: Exception) {
+                  }
+                  attached = false
+              }
+
+              fun destroy() {
+                  h.removeCallbacksAndMessages(null)
+                  shown = null
+                  removeNow()
+              }
+
+              // ---- IslandView.Host ----
+              override fun setWindow(w: Int, hh: Int) {
+                  lp.width = w
+                  lp.height = hh
+                  if (attached) {
+                      try {
+                          wm.updateViewLayout(view, lp)
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              override fun onTap() {
+                  val t = shown ?: return
+                  if (view.isExpanded()) {
+                      try {
+                          t.onTap?.invoke()
+                      } catch (e: Exception) {
+                      }
+                      manualUntil = 0L
+                      expandUntil = 0L
+                      if (flash != null) {
+                          h.removeCallbacks(endFlashR)
+                          endFlashR.run()
+                      } else {
+                          refresh()
+                      }
+                  } else {
+                      if (t.kind == Kind.CHARGE || t.kind == Kind.SYSTEM) return
+                      manualUntil = System.currentTimeMillis() + 7000
+                      h.postDelayed({ refresh() }, 7050)
+                      refresh()
+                  }
+              }
+
+              override fun onLong() {
+                  val t = shown ?: return
+                  manualUntil = 0L
+                  expandUntil = 0L
+                  if (flash?.key == t.key) {
+                      h.removeCallbacks(endFlashR)
+                      endFlashR.run()
+                  } else {
+                      live.remove(t.key)
+                      refresh()
+                  }
+              }
+          }
+          EOF_8
+          cat > app/src/main/java/mx/escorcia/isla/IslandHub.kt <<'EOF_9'
+          package mx.escorcia.isla
+
+          import android.graphics.drawable.Drawable
+          import android.os.Handler
+          import android.os.Looper
+
+          val C_GREEN = 0xFF30D158.toInt()
+          val C_RED = 0xFFFF453A.toInt()
+          val C_ORANGE = 0xFFFF9F0A.toInt()
+          val C_PINK = 0xFFFF375F.toInt()
+          val C_WHITE = 0xFFFFFFFF.toInt()
+
+          enum class Kind(val priority: Int) {
+              CALL(100), MESSAGE(80), TIMER(60), MUSIC(50), PROGRESS(40), CHARGE(30), SYSTEM(20)
+          }
+
+          // tone: 0 neutro, 1 verde, 2 rojo, 3 glifo grande (controles de musica)
+          class Action(val label: String, val tone: Int = 0, val go: () -> Unit)
+
+          class IslandEvent(
+              val key: String,
+              val kind: Kind,
+              val title: String,
+              val subtitle: String = "",
+              val emoji: String? = null,
+              val icon: Drawable? = null,
+              val accent: Int = C_WHITE,
+              val progress: Int = -1,
+              val chronoBase: Long = 0L,
+              val chronoDown: Boolean = false,
+              val actions: List<Action> = emptyList(),
+              val persistent: Boolean = false,
+              val sticky: Boolean = false,
+              val expandMs: Long = 0L,
+              val onTap: (() -> Unit)? = null,
+              val playing: Boolean = false,
+              val mPos: Long = -1L,
+              val mDur: Long = 0L,
+              val mAt: Long = 0L,
+              val mSpeed: Float = 1f
+          )
+
+          object IslandHub {
+              private val h = Handler(Looper.getMainLooper())
+
+              @Volatile
+              var controller: IslandController? = null
+
+              fun post(e: IslandEvent) {
+                  h.post { controller?.onEvent(e) }
+              }
+
+              fun end(key: String) {
+                  h.post { controller?.onEnd(key) }
+              }
+
+              fun reconfigure() {
+                  h.post { controller?.reconfigure() }
+              }
+          }
+          EOF_9
+          cat > app/src/main/java/mx/escorcia/isla/IslandService.kt <<'EOF_10'
+          package mx.escorcia.isla
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.bluetooth.BluetoothDevice
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.media.AudioManager
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.IBinder
+          import android.provider.Settings
+          import android.view.WindowManager
+
+          class IslandService : Service() {
+
+              private var controller: IslandController? = null
+              private var registered = false
+
+              private val receiver = object : BroadcastReceiver() {
+                  override fun onReceive(c: Context, i: Intent) {
+                      handle(i)
+                  }
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  startFg()
+                  if (!Settings.canDrawOverlays(this)) {
+                      stopSelf()
+                      return
+                  }
+                  val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val c = IslandController(this, wm)
+                  controller = c
+                  IslandHub.controller = c
+                  val f = IntentFilter()
+                  f.addAction(Intent.ACTION_POWER_CONNECTED)
+                  f.addAction(Intent.ACTION_POWER_DISCONNECTED)
+                  f.addAction(Intent.ACTION_BATTERY_LOW)
+                  f.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                  f.addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      registerReceiver(receiver, f, Context.RECEIVER_EXPORTED)
+                  } else {
+                      registerReceiver(receiver, f)
+                  }
+                  registered = true
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+              override fun onDestroy() {
+                  if (registered) {
+                      try {
+                          unregisterReceiver(receiver)
+                      } catch (e: Exception) {
+                      }
+                      registered = false
+                  }
+                  controller?.destroy()
+                  controller = null
+                  IslandHub.controller = null
+                  super.onDestroy()
+              }
+
+              private fun startFg() {
+                  val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                  nm.createNotificationChannel(NotificationChannel("isla", "Isla Dinámica", NotificationManager.IMPORTANCE_MIN))
+                  val n = Notification.Builder(this, "isla")
+                      .setSmallIcon(R.drawable.ic_stat)
+                      .setContentTitle("Isla Dinámica activa")
+                      .setOngoing(true)
+                      .build()
+                  startForeground(1, n)
+              }
+
+              private fun battery(): Int {
+                  val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  val l = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                  val s = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                  return if (l < 0 || s <= 0) 0 else l * 100 / s
+              }
+
+              private fun handle(i: Intent) {
+                  when (i.action) {
+                      Intent.ACTION_POWER_CONNECTED -> {
+                          val lv = battery()
+                          IslandHub.post(
+                              IslandEvent("sys:power", Kind.CHARGE, "Cargando", "$lv%", emoji = "⚡", accent = C_GREEN, progress = lv, expandMs = 3000)
+                          )
+                      }
+                      Intent.ACTION_POWER_DISCONNECTED -> {
+                          IslandHub.post(
+                              IslandEvent("sys:power", Kind.SYSTEM, "Desconectado", "${battery()}%", emoji = "🔋", expandMs = 2200)
+                          )
+                      }
+                      Intent.ACTION_BATTERY_LOW -> {
+                          IslandHub.post(
+                              IslandEvent("sys:low", Kind.SYSTEM, "Batería baja", "${battery()}%", emoji = "🔋", accent = C_RED, expandMs = 3200)
+                          )
+                      }
+                      AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                          val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                          when (am.ringerMode) {
+                              AudioManager.RINGER_MODE_SILENT ->
+                                  IslandHub.post(IslandEvent("sys:ring", Kind.SYSTEM, "Silencio", "Silencio", emoji = "🔕", accent = C_ORANGE, expandMs = 2000))
+                              AudioManager.RINGER_MODE_VIBRATE ->
+                                  IslandHub.post(IslandEvent("sys:ring", Kind.SYSTEM, "Vibración", "Vibración", emoji = "📳", expandMs = 2000))
+                              else ->
+                                  IslandHub.post(IslandEvent("sys:ring", Kind.SYSTEM, "Timbre", "Timbre", emoji = "🔔", expandMs = 2000))
+                          }
+                      }
+                      BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                          IslandHub.post(
+                              IslandEvent("sys:bt", Kind.SYSTEM, "Conectado", "Conectado", emoji = "🎧", accent = 0xFF0A84FF.toInt(), expandMs = 2400)
+                          )
+                      }
+                  }
+              }
+          }
+          EOF_10
+          cat > app/src/main/java/mx/escorcia/isla/IslandView.kt <<'EOF_11'
+          package mx.escorcia.isla
+
+          import android.animation.Animator
+          import android.animation.AnimatorListenerAdapter
+          import android.animation.TimeInterpolator
+          import android.animation.ValueAnimator
+          import android.content.Context
+          import android.content.res.Configuration
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Outline
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.SystemClock
+          import android.text.TextUtils
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.ViewOutlineProvider
+          import android.view.animation.DecelerateInterpolator
+          import android.view.animation.LinearInterpolator
+          import android.view.animation.OvershootInterpolator
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import kotlin.math.cos
+          import kotlin.math.exp
+          import kotlin.math.max
+          import kotlin.math.min
+          import kotlin.math.sin
+
+          private const val MP = ViewGroup.LayoutParams.MATCH_PARENT
+          private const val WC = ViewGroup.LayoutParams.WRAP_CONTENT
+          private const val M_NONE = -1
+          private const val M_COMPACT = 0
+          private const val M_WIDE = 1
+          private const val M_EXP = 2
+
+          private class IconBox(c: Context, private val sizePx: Int, private val corner: Float) : FrameLayout(c) {
+              private val img = ImageView(c)
+              private val tv = TextView(c)
+
+              init {
+                  img.scaleType = ImageView.ScaleType.CENTER_CROP
+                  img.clipToOutline = true
+                  img.outlineProvider = object : ViewOutlineProvider() {
+                      override fun getOutline(view: View, outline: Outline) {
+                          outline.setRoundRect(0, 0, view.width, view.height, corner)
+                      }
+                  }
+                  tv.gravity = Gravity.CENTER
+                  tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx * 0.62f)
+                  tv.setTextColor(Color.WHITE)
+                  tv.includeFontPadding = false
+                  addView(img, FrameLayout.LayoutParams(sizePx, sizePx))
+                  addView(tv, FrameLayout.LayoutParams(sizePx, sizePx))
+              }
+
+              fun set(e: IslandEvent) {
+                  val ic = e.icon
+                  if (ic != null) {
+                      val dr = ic.constantState?.newDrawable(resources) ?: ic
+                      img.setImageDrawable(dr)
+                      img.visibility = View.VISIBLE
+                      tv.visibility = View.GONE
+                  } else {
+                      tv.text = e.emoji ?: "•"
+                      tv.visibility = View.VISIBLE
+                      img.visibility = View.GONE
+                  }
+              }
+          }
+
+          private class Indicator(c: Context) : View(c) {
+              private var mode = 0
+              private var color = Color.WHITE
+              private var value = 0f
+              private var active = true
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val rect = RectF()
+              private var t = 0f
+              private val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                  duration = 1100L
+                  repeatCount = ValueAnimator.INFINITE
+                  interpolator = LinearInterpolator()
+                  addUpdateListener {
+                      t = it.animatedFraction
+                      if (mode == 1 && active) invalidate()
+                  }
+              }
+
+              fun setup(m: Int, col: Int, v: Float, act: Boolean) {
+                  mode = m
+                  color = col
+                  value = v
+                  active = act
+                  invalidate()
+              }
+
+              override fun onAttachedToWindow() {
+                  super.onAttachedToWindow()
+                  anim.start()
+              }
+
+              override fun onDetachedFromWindow() {
+                  anim.cancel()
+                  super.onDetachedFromWindow()
+              }
+
+              override fun onDraw(cv: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (mode == 1) {
+                      p.style = Paint.Style.FILL
+                      p.color = color
+                      val n = 4
+                      val gap = w * 0.14f
+                      val bw = (w - gap * (n - 1)) / n
+                      for (i in 0 until n) {
+                          val f = if (active) 0.3f + 0.7f * (0.5f + 0.5f * sin(t * 6.2832f * (1 + i % 2) + i * 1.9f)) else 0.22f
+                          val bh = h * f
+                          val x = i * (bw + gap)
+                          cv.drawRoundRect(x, (h - bh) / 2f, x + bw, (h + bh) / 2f, bw / 2f, bw / 2f, p)
+                      }
+                  } else if (mode == 2) {
+                      val sw = min(w, h) * 0.16f
+                      p.style = Paint.Style.STROKE
+                      p.strokeWidth = sw
+                      p.strokeCap = Paint.Cap.ROUND
+                      rect.set(sw / 2f, sw / 2f, w - sw / 2f, h - sw / 2f)
+                      p.color = 0x33FFFFFF
+                      cv.drawArc(rect, 0f, 360f, false, p)
+                      p.color = color
+                      cv.drawArc(rect, -90f, 360f * value.coerceIn(0f, 1f), false, p)
+                  }
+              }
+          }
+
+          private class Bar(c: Context) : View(c) {
+              var value = 0f
+                  set(v) {
+                      field = v
+                      invalidate()
+                  }
+              var accent = Color.WHITE
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(cv: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  p.style = Paint.Style.FILL
+                  p.color = 0x33FFFFFF
+                  cv.drawRoundRect(0f, 0f, w, h, h / 2f, h / 2f, p)
+                  p.color = accent
+                  val fw = max(h, w * value.coerceIn(0f, 1f))
+                  cv.drawRoundRect(0f, 0f, fw, h, h / 2f, h / 2f, p)
+              }
+          }
+
+          class IslandView(ctx: Context, private val host: Host) : FrameLayout(ctx) {
+
+              interface Host {
+                  fun setWindow(w: Int, h: Int)
+                  fun onTap()
+                  fun onLong()
+              }
+
+              private val d = ctx.resources.displayMetrics.density
+              private fun dp(v: Float) = v * d
+              private fun dpi(v: Int) = (v * d).toInt()
+
+              private fun tv(size: Float, color: Int, bold: Boolean): TextView {
+                  val t = TextView(context)
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+                  t.setTextColor(color)
+                  if (bold) t.typeface = Typeface.DEFAULT_BOLD
+                  t.includeFontPadding = false
+                  return t
+              }
+
+              private var compactW = dpi(190)
+              private var compactH = dpi(34)
+              private var maxW = dpi(360)
+              private var winW = 0
+              private var winH = 0
+
+              private val pill = FrameLayout(ctx)
+              private var radius = 0f
+              private var curW = 0f
+              private var curH = 0f
+              private var mode = M_NONE
+              private var cur: IslandEvent? = null
+              private var anim: ValueAnimator? = null
+
+              private val compact = FrameLayout(ctx)
+              private val cIcon = IconBox(ctx, dpi(22), dp(7f))
+              private val cRight = LinearLayout(ctx)
+              private val cText = tv(13f, Color.WHITE, true)
+              private val cInd = Indicator(ctx)
+
+              private val expView = LinearLayout(ctx)
+              private val eIcon = IconBox(ctx, dpi(46), dp(12f))
+              private val eTitle = tv(16f, Color.WHITE, true)
+              private val eSub = tv(13f, 0xFFB0B0B8.toInt(), false)
+              private val eTime = tv(20f, Color.WHITE, true)
+              private val eInd = Indicator(ctx)
+              private val barRow = LinearLayout(ctx)
+              private val barL = tv(11f, 0xFFB0B0B8.toInt(), false)
+              private val barR = tv(11f, 0xFFB0B0B8.toInt(), false)
+              private val bar = Bar(ctx)
+              private val actions = LinearLayout(ctx)
+
+              init {
+                  pill.setBackgroundColor(Color.BLACK)
+                  pill.clipToOutline = true
+                  pill.outlineProvider = object : ViewOutlineProvider() {
+                      override fun getOutline(view: View, outline: Outline) {
+                          outline.setRoundRect(0, 0, view.width, view.height, radius)
+                      }
+                  }
+
+                  // contenido compacto
+                  compact.addView(
+                      cIcon,
+                      FrameLayout.LayoutParams(dpi(22), dpi(22), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dpi(12) }
+                  )
+                  cText.fontFeatureSettings = "tnum"
+                  cText.gravity = Gravity.END
+                  cRight.orientation = LinearLayout.HORIZONTAL
+                  cRight.gravity = Gravity.CENTER_VERTICAL
+                  cRight.addView(cText, LinearLayout.LayoutParams(WC, WC))
+                  cRight.addView(cInd, LinearLayout.LayoutParams(dpi(20), dpi(18)).apply { marginStart = dpi(6) })
+                  compact.addView(
+                      cRight,
+                      FrameLayout.LayoutParams(WC, MP, Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dpi(14) }
+                  )
+
+                  // contenido expandido
+                  eTitle.maxLines = 1
+                  eTitle.ellipsize = TextUtils.TruncateAt.END
+                  eSub.maxLines = 2
+                  eSub.ellipsize = TextUtils.TruncateAt.END
+                  eTime.fontFeatureSettings = "tnum"
+                  expView.orientation = LinearLayout.VERTICAL
+                  val header = LinearLayout(ctx)
+                  header.orientation = LinearLayout.HORIZONTAL
+                  header.gravity = Gravity.CENTER_VERTICAL
+                  header.addView(eIcon, LinearLayout.LayoutParams(dpi(46), dpi(46)))
+                  val col = LinearLayout(ctx)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.addView(eTitle, LinearLayout.LayoutParams(MP, WC))
+                  col.addView(eSub, LinearLayout.LayoutParams(MP, WC).apply { topMargin = dpi(2) })
+                  header.addView(col, LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dpi(12); marginEnd = dpi(8) })
+                  header.addView(eTime, LinearLayout.LayoutParams(WC, WC))
+                  header.addView(eInd, LinearLayout.LayoutParams(dpi(26), dpi(22)).apply { marginStart = dpi(8) })
+                  expView.addView(header, LinearLayout.LayoutParams(MP, WC))
+
+                  barRow.orientation = LinearLayout.HORIZONTAL
+                  barRow.gravity = Gravity.CENTER_VERTICAL
+                  barRow.addView(barL, LinearLayout.LayoutParams(WC, WC))
+                  barRow.addView(bar, LinearLayout.LayoutParams(0, dpi(5), 1f).apply { marginStart = dpi(8); marginEnd = dpi(8) })
+                  barRow.addView(barR, LinearLayout.LayoutParams(WC, WC))
+                  expView.addView(barRow, LinearLayout.LayoutParams(MP, WC).apply { topMargin = dpi(14) })
+
+                  actions.orientation = LinearLayout.HORIZONTAL
+                  actions.gravity = Gravity.CENTER
+                  expView.addView(actions, LinearLayout.LayoutParams(MP, WC).apply { topMargin = dpi(12) })
+                  expView.setPadding(dpi(18), compactH + dpi(4), dpi(18), dpi(16))
+                  expView.visibility = View.INVISIBLE
+
+                  pill.addView(compact, FrameLayout.LayoutParams(MP, MP))
+                  pill.addView(expView, FrameLayout.LayoutParams(maxW, WC, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+                  addView(pill, FrameLayout.LayoutParams(1, 1, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+
+                  pill.setOnClickListener { host.onTap() }
+                  pill.setOnLongClickListener {
+                      host.onLong()
+                      true
+                  }
+                  pill.setOnTouchListener { v, ev ->
+                      when (ev.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              v.animate().cancel()
+                              v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(120L).setInterpolator(DecelerateInterpolator()).start()
+                          }
+                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                              v.animate().cancel()
+                              v.animate().scaleX(1f).scaleY(1f).setDuration(280L).setInterpolator(OvershootInterpolator(2.5f)).start()
+                          }
+                      }
+                      false
+                  }
+              }
+
+              // ---------- API ----------
+              fun configure(cw: Int, ch: Int, mw: Int) {
+                  compactW = cw
+                  compactH = ch
+                  maxW = mw
+                  expView.setPadding(dpi(18), ch + dpi(4), dpi(18), dpi(16))
+                  (expView.layoutParams as FrameLayout.LayoutParams).width = mw
+                  expView.requestLayout()
+              }
+
+              fun isExpanded(): Boolean = mode == M_EXP
+
+              fun render(e: IslandEvent, expanded: Boolean) {
+                  val old = mode
+                  val keyChanged = cur?.key != e.key
+                  cur = e
+                  val nm = when {
+                      e.kind == Kind.CHARGE || e.kind == Kind.SYSTEM -> M_WIDE
+                      expanded -> M_EXP
+                      else -> M_COMPACT
+                  }
+                  bindCompact(e)
+                  if (nm == M_EXP) bindExpanded(e)
+                  val w = tw(nm)
+                  val hgt = th(nm)
+                  val r = tr(nm, hgt)
+                  val win = windowFor(nm)
+                  requestWindow(max(win.first, winW), max(win.second, winH))
+                  mode = nm
+                  if (old == M_NONE) {
+                      pill.animate().cancel()
+                      applySize(w * 0.35f, hgt * 0.6f, hgt)
+                      pill.alpha = 0f
+                      pill.animate().alpha(1f).setStartDelay(0L).setDuration(160L).setInterpolator(LinearInterpolator()).start()
+                  } else if (pill.alpha < 1f) {
+                      pill.animate().cancel()
+                      pill.animate().alpha(1f).setStartDelay(0L).setDuration(120L).setInterpolator(LinearInterpolator()).start()
+                  }
+                  fade(nm, old, keyChanged)
+                  morph(w, hgt, r, null)
+              }
+
+              fun hide(done: () -> Unit) {
+                  if (mode == M_NONE) {
+                      done()
+                      return
+                  }
+                  mode = M_NONE
+                  cur = null
+                  pill.animate().cancel()
+                  pill.animate().alpha(0f).setStartDelay(0L).setDuration(220L).setInterpolator(LinearInterpolator()).start()
+                  morph(curW * 0.5f, curH * 0.6f, curH, {
+                      winW = 0
+                      winH = 0
+                      done()
+                  })
+              }
+
+              fun tick() {
+                  val e = cur ?: return
+                  if (e.chronoBase > 0L) {
+                      val t = clock(e)
+                      cText.text = t
+                      eTime.text = t
+                  }
+                  if (mode == M_EXP) updateBar(e)
+              }
+
+              override fun onConfigurationChanged(newConfig: Configuration?) {
+                  super.onConfigurationChanged(newConfig)
+                  val land = newConfig?.orientation == Configuration.ORIENTATION_LANDSCAPE
+                  visibility = if (land) View.GONE else View.VISIBLE
+              }
+
+              // ---------- tamanos ----------
+              private fun tw(m: Int): Float = when (m) {
+                  M_WIDE -> (compactW + dpi(110)).toFloat()
+                  M_EXP -> maxW.toFloat()
+                  else -> compactW.toFloat()
+              }
+
+              private fun th(m: Int): Float = if (m == M_EXP) expHeight() else compactH.toFloat()
+
+              private fun tr(m: Int, h: Float): Float = if (m == M_EXP) min(dp(34f), h / 2f) else h / 2f
+
+              private fun expHeight(): Float {
+                  expView.measure(
+                      View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.EXACTLY),
+                      View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                  )
+                  return expView.measuredHeight.toFloat()
+              }
+
+              private fun windowFor(m: Int): Pair<Int, Int> =
+                  if (m == M_EXP) Pair(maxW + dpi(40), dpi(240))
+                  else Pair(tw(m).toInt() + dpi(28), compactH + dpi(14))
+
+              private fun requestWindow(w: Int, h: Int) {
+                  winW = w
+                  winH = h
+                  host.setWindow(w, h)
+              }
+
+              // ---------- animacion ----------
+              private fun applySize(w: Float, h: Float, r: Float) {
+                  curW = w
+                  curH = h
+                  radius = max(0f, min(r, min(w, h) / 2f))
+                  val lp = pill.layoutParams as FrameLayout.LayoutParams
+                  lp.width = max(1, w.toInt())
+                  lp.height = max(1, h.toInt())
+                  pill.layoutParams = lp
+                  pill.invalidateOutline()
+              }
+
+              private fun morph(w: Float, h: Float, r: Float, end: (() -> Unit)?) {
+                  anim?.cancel()
+                  val sw = curW
+                  val sh = curH
+                  val sr = radius
+                  val grow = w * h >= sw * sh
+                  val damp = if (grow) 9f else 12f
+                  val freq = if (grow) 10f else 9f
+                  val a = ValueAnimator.ofFloat(0f, 1f)
+                  a.duration = if (grow) 560L else 420L
+                  a.interpolator = TimeInterpolator { t -> 1f - exp(-damp * t) * cos(freq * t) }
+                  a.addUpdateListener {
+                      val f = it.animatedValue as Float
+                      applySize(sw + (w - sw) * f, sh + (h - sh) * f, sr + (r - sr) * f)
+                  }
+                  a.addListener(object : AnimatorListenerAdapter() {
+                      private var canceled = false
+                      override fun onAnimationCancel(an: Animator) {
+                          canceled = true
+                      }
+
+                      override fun onAnimationEnd(an: Animator) {
+                          if (canceled) return
+                          applySize(w, h, r)
+                          onMorphEnd()
+                          end?.invoke()
+                      }
+                  })
+                  anim = a
+                  a.start()
+              }
+
+              private fun onMorphEnd() {
+                  if (mode != M_NONE) {
+                      val win = windowFor(mode)
+                      requestWindow(win.first, win.second)
+                  }
+              }
+
+              private fun fade(nm: Int, old: Int, keyChanged: Boolean) {
+                  if (nm == M_EXP) {
+                      if (old != M_EXP) {
+                          compact.animate().cancel()
+                          compact.animate().alpha(0f).setStartDelay(0L).setDuration(110L).setInterpolator(LinearInterpolator()).start()
+                          expView.animate().cancel()
+                          expView.visibility = View.VISIBLE
+                          expView.alpha = 0f
+                          expView.translationY = -dp(8f)
+                          expView.animate().alpha(1f).translationY(0f).setStartDelay(120L).setDuration(280L)
+                              .setInterpolator(DecelerateInterpolator()).start()
+                      } else if (keyChanged) {
+                          expView.animate().cancel()
+                          expView.alpha = 0f
+                          expView.animate().alpha(1f).setStartDelay(0L).setDuration(220L).setInterpolator(LinearInterpolator()).start()
+                      }
+                  } else {
+                      if (old == M_EXP) {
+                          expView.animate().cancel()
+                          expView.animate().alpha(0f).setStartDelay(0L).setDuration(120L).setInterpolator(LinearInterpolator())
+                              .withEndAction { if (mode != M_EXP) expView.visibility = View.INVISIBLE }.start()
+                          compact.animate().cancel()
+                          compact.animate().alpha(1f).setStartDelay(170L).setDuration(240L).setInterpolator(LinearInterpolator()).start()
+                      } else if (old == M_NONE) {
+                          compact.animate().cancel()
+                          compact.alpha = 1f
+                          expView.animate().cancel()
+                          expView.visibility = View.INVISIBLE
+                      } else if (keyChanged) {
+                          compact.animate().cancel()
+                          compact.alpha = 0f
+                          compact.animate().alpha(1f).setStartDelay(0L).setDuration(240L).setInterpolator(LinearInterpolator()).start()
+                      } else {
+                          compact.animate().cancel()
+                          compact.alpha = 1f
+                      }
+                  }
+              }
+
+              // ---------- contenido ----------
+              private fun fmt(ms: Long): String {
+                  val s = ms / 1000
+                  val h = s / 3600
+                  val m = (s % 3600) / 60
+                  val sec = s % 60
+                  return if (h > 0) String.format("%d:%02d:%02d", h, m, sec) else String.format("%d:%02d", m, sec)
+              }
+
+              private fun clock(e: IslandEvent): String {
+                  val now = System.currentTimeMillis()
+                  val ms = if (e.chronoDown) max(0L, e.chronoBase - now) else max(0L, now - e.chronoBase)
+                  return fmt(ms)
+              }
+
+              private fun musicPos(e: IslandEvent): Long {
+                  if (e.mPos < 0L) return 0L
+                  val p = if (e.playing) e.mPos + ((SystemClock.elapsedRealtime() - e.mAt) * e.mSpeed).toLong() else e.mPos
+                  return if (e.mDur > 0L) p.coerceIn(0L, e.mDur) else max(0L, p)
+              }
+
+              private fun bindCompact(e: IslandEvent) {
+                  cIcon.set(e)
+                  val t = when {
+                      e.chronoBase > 0L -> clock(e)
+                      e.kind == Kind.CHARGE || e.kind == Kind.SYSTEM -> e.subtitle
+                      else -> ""
+                  }
+                  cText.text = t
+                  cText.setTextColor(e.accent)
+                  cText.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+                  if (e.kind == Kind.MUSIC) {
+                      cInd.setup(1, e.accent, 0f, e.playing)
+                      cInd.visibility = View.VISIBLE
+                  } else if (e.kind == Kind.PROGRESS && e.progress >= 0) {
+                      cInd.setup(2, e.accent, e.progress / 100f, true)
+                      cInd.visibility = View.VISIBLE
+                  } else {
+                      cInd.visibility = View.GONE
+                  }
+              }
+
+              private fun bindExpanded(e: IslandEvent) {
+                  eIcon.set(e)
+                  eTitle.text = e.title
+                  eSub.text = e.subtitle
+                  eSub.visibility = if (e.subtitle.isEmpty()) View.GONE else View.VISIBLE
+                  val t = when {
+                      e.chronoBase > 0L -> clock(e)
+                      e.kind == Kind.PROGRESS && e.progress >= 0 -> e.progress.toString() + "%"
+                      else -> ""
+                  }
+                  eTime.text = t
+                  eTime.setTextColor(e.accent)
+                  eTime.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
+                  if (e.kind == Kind.MUSIC) {
+                      eInd.setup(1, e.accent, 0f, e.playing)
+                      eInd.visibility = View.VISIBLE
+                  } else {
+                      eInd.visibility = View.GONE
+                  }
+                  val isMusic = e.kind == Kind.MUSIC && e.mDur > 0L
+                  val showBar = isMusic || (e.kind == Kind.PROGRESS && e.progress >= 0)
+                  barRow.visibility = if (showBar) View.VISIBLE else View.GONE
+                  barL.visibility = if (isMusic) View.VISIBLE else View.GONE
+                  barR.visibility = if (isMusic) View.VISIBLE else View.GONE
+                  bar.accent = if (e.kind == Kind.MUSIC) Color.WHITE else e.accent
+                  updateBar(e)
+                  actions.removeAllViews()
+                  actions.visibility = if (e.actions.isEmpty()) View.GONE else View.VISIBLE
+                  for (a in e.actions) addAction(a)
+              }
+
+              private fun updateBar(e: IslandEvent) {
+                  if (e.kind == Kind.MUSIC) {
+                      val p = musicPos(e)
+                      bar.value = if (e.mDur > 0L) p.toFloat() / e.mDur.toFloat() else 0f
+                      barL.text = fmt(p)
+                      barR.text = "-" + fmt(max(0L, e.mDur - p))
+                  } else if (e.progress >= 0) {
+                      bar.value = e.progress / 100f
+                  }
+              }
+
+              private fun addAction(a: Action) {
+                  val b = TextView(context)
+                  b.gravity = Gravity.CENTER
+                  b.setTextColor(Color.WHITE)
+                  b.text = a.label
+                  val lp: LinearLayout.LayoutParams
+                  if (a.tone == 3) {
+                      b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+                      lp = LinearLayout.LayoutParams(0, dpi(48), 1f)
+                  } else {
+                      b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                      b.typeface = Typeface.DEFAULT_BOLD
+                      val col = when (a.tone) {
+                          1 -> C_GREEN
+                          2 -> C_RED
+                          else -> 0x33FFFFFF
+                      }
+                      val bg = GradientDrawable()
+                      bg.setColor(col)
+                      bg.cornerRadius = dp(23f)
+                      b.background = bg
+                      lp = LinearLayout.LayoutParams(0, dpi(46), 1f)
+                      lp.marginStart = dpi(4)
+                      lp.marginEnd = dpi(4)
+                  }
+                  b.setOnClickListener { v ->
+                      v.animate().cancel()
+                      v.animate().scaleX(0.88f).scaleY(0.88f).setDuration(70L).setInterpolator(DecelerateInterpolator())
+                          .withEndAction {
+                              v.animate().scaleX(1f).scaleY(1f).setDuration(240L).setInterpolator(OvershootInterpolator(3f)).start()
+                          }.start()
+                      a.go()
+                  }
+                  actions.addView(b, lp)
+              }
+          }
+          EOF_11
+          cat > app/src/main/java/mx/escorcia/isla/MainActivity.kt <<'EOF_12'
+          package mx.escorcia.isla
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.SystemClock
+          import android.provider.Settings
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+
+              private val h = Handler(Looper.getMainLooper())
+              private val endPreview = Runnable { IslandHub.end("demo:prev") }
+              private lateinit var bOverlay: Button
+              private lateinit var bNotif: Button
+              private lateinit var bPerm: Button
+              private lateinit var bBat: Button
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val bg = 0xFF0B0B0F.toInt()
+                  window.statusBarColor = bg
+                  window.navigationBarColor = bg
+                  val sv = ScrollView(this)
+                  sv.setBackgroundColor(bg)
+                  val root = LinearLayout(this)
+                  root.orientation = LinearLayout.VERTICAL
+                  root.setPadding(dp(20), dp(28), dp(20), dp(48))
+                  sv.addView(root)
+
+                  root.addView(label("Isla Dinámica", 30f, Color.WHITE, true, 0))
+                  root.addView(label("Una isla animada para tu Mate 80 Pro: llamadas, música, temporizadores, mensajes, descargas, carga y más.", 14f, 0xFFB8B8C2.toInt(), false, 6))
+
+                  root.addView(label("Permisos", 18f, Color.WHITE, true, 24))
+                  bOverlay = btn { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+                  bNotif = btn { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                  bPerm = btn { askRuntime() }
+                  bBat = btn { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                  root.addView(bOverlay, rowLp())
+                  root.addView(bNotif, rowLp())
+                  root.addView(bPerm, rowLp())
+                  root.addView(bBat, rowLp())
+
+                  val master = Switch(this)
+                  master.text = "Isla dinámica activada"
+                  master.setTextColor(Color.WHITE)
+                  master.textSize = 17f
+                  master.isChecked = Prefs.enabled(this)
+                  master.setPadding(0, dp(24), 0, dp(8))
+                  master.setOnCheckedChangeListener { _, on ->
+                      Prefs.setEnabled(this, on)
+                      if (on) startIsland() else stopService(Intent(this, IslandService::class.java))
+                  }
+                  root.addView(master, LinearLayout.LayoutParams(-1, -2))
+
+                  root.addView(label("Ajusta la isla a tu cámara frontal", 18f, Color.WHITE, true, 20))
+                  root.addView(label("Mueve los controles hasta que la isla negra cubra justo el orificio de la cámara.", 13f, 0xFFB8B8C2.toInt(), false, 4))
+                  slider(root, "Posición vertical", 0, 80, { Prefs.yOffset(this) }, { Prefs.setYOffset(this, it) }, "dp")
+                  slider(root, "Ancho", 110, 260, { Prefs.width(this) }, { Prefs.setWidth(this, it) }, "dp")
+                  slider(root, "Alto", 24, 52, { Prefs.height(this) }, { Prefs.setHeight(this, it) }, "dp")
+
+                  root.addView(label("Qué mostrar", 18f, Color.WHITE, true, 24))
+                  toggle(root, "Llamadas (contestar y colgar desde la isla)", "call", true)
+                  toggle(root, "Mensajes y avisos", "msg", true)
+                  toggle(root, "Música (portada, controles y barra)", "music", true)
+                  toggle(root, "Temporizadores, cronómetros y alarmas", "timer", true)
+                  toggle(root, "Descargas, navegación y progreso", "progress", true)
+                  toggle(root, "Carga de batería", "charge", true)
+                  toggle(root, "Silencio, vibración y Bluetooth", "system", true)
+                  toggle(root, "Mostrar todas las notificaciones", "all", false)
+
+                  val test = btn { demo() }
+                  test.text = "▶  Probar animaciones"
+                  root.addView(test, rowLp(20))
+
+                  root.addView(label("Si la isla desaparece sola", 16f, Color.WHITE, true, 28))
+                  root.addView(
+                      label(
+                          "Ajustes > Batería > Inicio de aplicaciones > Isla Dinámica > Gestionar manualmente, y activa las tres opciones (inicio automático, inicio secundario y ejecución en segundo plano).\n\n" +
+                              "Si el acceso a notificaciones sale en gris: Ajustes > Aplicaciones > Isla Dinámica > menú de tres puntos > Permitir ajustes restringidos.",
+                          13f, 0xFFB8B8C2.toInt(), false, 6
+                      )
+                  )
+                  setContentView(sv)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  refreshStatus()
+                  if (Prefs.enabled(this) && Settings.canDrawOverlays(this)) startIsland()
+              }
+
+              private fun refreshStatus() {
+                  val ov = Settings.canDrawOverlays(this)
+                  val nl = (Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: "").contains(packageName)
+                  val rt = if (Build.VERSION.SDK_INT >= 33)
+                      checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                  else true
+                  bOverlay.text = (if (ov) "✅  " else "⚠️  ") + "1 · Superponer sobre otras apps"
+                  bNotif.text = (if (nl) "✅  " else "⚠️  ") + "2 · Acceso a notificaciones"
+                  bPerm.text = (if (rt) "✅  " else "⚠️  ") + "3 · Avisos y Bluetooth"
+                  bBat.text = "4 · Sin restricciones de batería (recomendado)"
+              }
+
+              private fun askRuntime() {
+                  val list = ArrayList<String>()
+                  if (Build.VERSION.SDK_INT >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
+                  if (Build.VERSION.SDK_INT >= 31) list.add(Manifest.permission.BLUETOOTH_CONNECT)
+                  if (list.isNotEmpty()) requestPermissions(list.toTypedArray(), 7)
+              }
+
+              private fun startIsland() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      Toast.makeText(this, "Primero permite superponer sobre otras apps", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  try {
+                      startForegroundService(Intent(this, IslandService::class.java))
+                  } catch (e: Exception) {
+                      Toast.makeText(this, "No se pudo iniciar: abre la app de nuevo", Toast.LENGTH_LONG).show()
+                  }
+              }
+
+              // ---------- ayudas de interfaz ----------
+              private fun label(t: String, size: Float, color: Int, bold: Boolean, top: Int): TextView {
+                  val v = TextView(this)
+                  v.text = t
+                  v.textSize = size
+                  v.setTextColor(color)
+                  if (bold) v.setTypeface(v.typeface, android.graphics.Typeface.BOLD)
+                  v.setPadding(0, dp(top), 0, 0)
+                  return v
+              }
+
+              private fun btn(onClick: () -> Unit): Button {
+                  val b = Button(this)
+                  b.isAllCaps = false
+                  b.setTextColor(Color.WHITE)
+                  b.textSize = 15f
+                  b.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                  b.stateListAnimator = null
+                  val g = GradientDrawable()
+                  g.setColor(0xFF1C1C24.toInt())
+                  g.cornerRadius = dp(14).toFloat()
+                  b.background = g
+                  b.setPadding(dp(16), 0, dp(16), 0)
+                  b.setOnClickListener { onClick() }
+                  return b
+              }
+
+              private fun rowLp(top: Int = 8): LinearLayout.LayoutParams {
+                  val lp = LinearLayout.LayoutParams(-1, dp(52))
+                  lp.topMargin = dp(top)
+                  return lp
+              }
+
+              private fun toggle(root: LinearLayout, text: String, key: String, def: Boolean) {
+                  val s = Switch(this)
+                  s.text = text
+                  s.setTextColor(Color.WHITE)
+                  s.textSize = 15f
+                  s.isChecked = Prefs.on(this, key, def)
+                  s.setPadding(0, dp(10), 0, dp(10))
+                  s.setOnCheckedChangeListener { _, on -> Prefs.setOn(this, key, on) }
+                  root.addView(s, LinearLayout.LayoutParams(-1, -2))
+              }
+
+              private fun preview(): IslandEvent =
+                  IslandEvent("demo:prev", Kind.PROGRESS, "Vista previa", "Ajusta la isla a tu cámara", emoji = "🏝️", persistent = true)
+
+              private fun slider(root: LinearLayout, title: String, min: Int, max: Int, get: () -> Int, set: (Int) -> Unit, unit: String) {
+                  val t = label("$title: ${get()} $unit", 14f, Color.WHITE, false, 16)
+                  val s = SeekBar(this)
+                  s.max = max - min
+                  s.progress = get() - min
+                  s.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                          val v = p + min
+                          t.text = "$title: $v $unit"
+                          if (fromUser) {
+                              set(v)
+                              IslandHub.reconfigure()
+                              IslandHub.post(preview())
+                          }
+                      }
+
+                      override fun onStartTrackingTouch(sb: SeekBar?) {
+                          h.removeCallbacks(endPreview)
+                      }
+
+                      override fun onStopTrackingTouch(sb: SeekBar?) {
+                          h.removeCallbacks(endPreview)
+                          h.postDelayed(endPreview, 1800)
+                      }
+                  })
+                  root.addView(t)
+                  root.addView(s, LinearLayout.LayoutParams(-1, -2))
+              }
+
+              // ---------- demo ----------
+              private fun later(ms: Long, r: () -> Unit) {
+                  h.postDelayed({ r() }, ms)
+              }
+
+              private fun demo() {
+                  if (IslandHub.controller == null) {
+                      Toast.makeText(this, "Activa la isla y concede los permisos primero", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  val now = SystemClock.elapsedRealtime()
+                  IslandHub.post(
+                      IslandEvent(
+                          key = "demo:music", kind = Kind.MUSIC, title = "Canción de prueba", subtitle = "Isla Dinámica",
+                          emoji = "🎵", accent = C_PINK, persistent = true, expandMs = 4200L, playing = true,
+                          mPos = 64000L, mDur = 215000L, mAt = now, mSpeed = 1f,
+                          actions = listOf(Action("⏮", 3) {}, Action("⏸", 3) {}, Action("⏭", 3) {})
+                      )
+                  )
+                  later(5400) {
+                      IslandHub.post(IslandEvent("demo:chg", Kind.CHARGE, "Cargando", "82%", emoji = "⚡", accent = C_GREEN, expandMs = 2800L))
+                  }
+                  later(9000) {
+                      IslandHub.post(IslandEvent("demo:msg", Kind.MESSAGE, "Fátima", "¡Ya llegué al tatami! 🥋", emoji = "💬", expandMs = 4200L))
+                  }
+                  later(14500) {
+                      IslandHub.post(
+                          IslandEvent(
+                              "demo:call", Kind.CALL, "Mei", "Llamada entrante", emoji = "📞", accent = C_GREEN,
+                              persistent = true, sticky = true,
+                              actions = listOf(
+                                  Action("Rechazar", 2) { IslandHub.end("demo:call") },
+                                  Action("Contestar", 1) {
+                                      IslandHub.end("demo:call")
+                                      IslandHub.post(
+                                          IslandEvent(
+                                              "demo:ocall", Kind.CALL, "Mei", "En llamada", emoji = "📞", accent = C_GREEN,
+                                              persistent = true, expandMs = 2600L, chronoBase = System.currentTimeMillis(),
+                                              actions = listOf(Action("Colgar", 2) { IslandHub.end("demo:ocall") })
+                                          )
+                                      )
+                                  }
+                              )
+                          )
+                      )
+                  }
+                  later(38000) {
+                      IslandHub.end("demo:music")
+                      IslandHub.end("demo:call")
+                      IslandHub.end("demo:ocall")
+                  }
+              }
+          }
+          EOF_12
+          cat > app/src/main/java/mx/escorcia/isla/NotifService.kt <<'EOF_13'
+          package mx.escorcia.isla
+
+          import android.app.Notification
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.content.ComponentName
+          import android.content.Intent
+          import android.graphics.drawable.BitmapDrawable
+          import android.graphics.drawable.Drawable
+          import android.media.MediaMetadata
+          import android.media.session.MediaController
+          import android.media.session.MediaSessionManager
+          import android.media.session.PlaybackState
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.Settings
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+
+          class NotifService : NotificationListenerService() {
+
+              private val h = Handler(Looper.getMainLooper())
+              private var msm: MediaSessionManager? = null
+              private var current: MediaController? = null
+              private var lastTitle = ""
+              private val endMusic = Runnable { IslandHub.end("music") }
+
+              private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
+                  attach(list ?: emptyList())
+              }
+
+              private val cb = object : MediaController.Callback() {
+                  override fun onPlaybackStateChanged(state: PlaybackState?) {
+                      pushMedia()
+                  }
+
+                  override fun onMetadataChanged(metadata: MediaMetadata?) {
+                      pushMedia()
+                  }
+
+                  override fun onSessionDestroyed() {
+                      current = null
+                      IslandHub.end("music")
+                  }
+              }
+
+              override fun onListenerConnected() {
+                  super.onListenerConnected()
+                  try {
+                      val m = getSystemService(MEDIA_SESSION_SERVICE) as MediaSessionManager
+                      msm = m
+                      val cn = ComponentName(this, NotifService::class.java)
+                      m.addOnActiveSessionsChangedListener(sessionsListener, cn, h)
+                      attach(m.getActiveSessions(cn))
+                  } catch (e: Exception) {
+                  }
+                  if (Prefs.enabled(this) && Settings.canDrawOverlays(this)) {
+                      try {
+                          startForegroundService(Intent(this, IslandService::class.java))
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              override fun onListenerDisconnected() {
+                  try {
+                      msm?.removeOnActiveSessionsChangedListener(sessionsListener)
+                  } catch (e: Exception) {
+                  }
+                  current?.unregisterCallback(cb)
+                  current = null
+                  super.onListenerDisconnected()
+              }
+
+              // ---------- musica ----------
+              private fun attach(list: List<MediaController>) {
+                  val chosen = list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: list.firstOrNull()
+                  if (chosen?.sessionToken == current?.sessionToken) {
+                      pushMedia()
+                      return
+                  }
+                  current?.unregisterCallback(cb)
+                  current = chosen
+                  chosen?.registerCallback(cb, h)
+                  lastTitle = ""
+                  pushMedia()
+              }
+
+              private fun pushMedia() {
+                  if (!Prefs.on(this, "music")) return
+                  val c = current
+                  val st = c?.playbackState
+                  val md = c?.metadata
+                  val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                      ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: ""
+                  if (c == null || st == null || title.isEmpty() ||
+                      st.state == PlaybackState.STATE_STOPPED || st.state == PlaybackState.STATE_NONE
+                  ) {
+                      h.removeCallbacks(endMusic)
+                      IslandHub.end("music")
+                      return
+                  }
+                  val playing = st.state == PlaybackState.STATE_PLAYING || st.state == PlaybackState.STATE_BUFFERING
+                  val artist = md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                      ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: ""
+                  val bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                  val dur = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+                  val changed = title != lastTitle
+                  lastTitle = title
+                  val tc = c.transportControls
+                  val acts = listOf(
+                      Action("⏮", 3) { tc.skipToPrevious() },
+                      Action(if (playing) "⏸" else "▶", 3) {
+                          if (playing) tc.pause() else tc.play()
+                      },
+                      Action("⏭", 3) { tc.skipToNext() }
+                  )
+                  IslandHub.post(
+                      IslandEvent(
+                          key = "music",
+                          kind = Kind.MUSIC,
+                          title = title,
+                          subtitle = artist,
+                          emoji = "🎵",
+                          icon = if (bmp != null) BitmapDrawable(resources, bmp) else null,
+                          accent = C_PINK,
+                          persistent = true,
+                          expandMs = if (changed && playing) 4200L else 0L,
+                          playing = playing,
+                          mPos = st.position,
+                          mDur = dur,
+                          mAt = st.lastPositionUpdateTime,
+                          mSpeed = st.playbackSpeed,
+                          actions = acts
+                      )
+                  )
+                  h.removeCallbacks(endMusic)
+                  if (!playing) h.postDelayed(endMusic, 8000)
+              }
+
+              // ---------- notificaciones ----------
+              override fun onNotificationPosted(sbn: StatusBarNotification) {
+                  try {
+                      handle(sbn)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              override fun onNotificationRemoved(sbn: StatusBarNotification) {
+                  IslandHub.end("n:" + sbn.key)
+              }
+
+              private fun tap(pi: PendingIntent?): () -> Unit = {
+                  try {
+                      pi?.send()
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun appName(pkg: String): String = try {
+                  packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+              } catch (e: Exception) {
+                  pkg
+              }
+
+              private fun toActions(list: List<Notification.Action>): List<Action> {
+                  val out = ArrayList<Action>()
+                  for (a in list.take(3)) {
+                      val pi = a.actionIntent ?: continue
+                      val label = a.title?.toString() ?: continue
+                      val low = label.lowercase()
+                      val red = listOf("rechaz", "colgar", "finaliz", "decline", "reject", "hang", "descart", "dismiss", "stop", "detener", "terminar")
+                      val green = listOf("contest", "acept", "answer", "accept")
+                      val tone = when {
+                          red.any { low.contains(it) } -> 2
+                          green.any { low.contains(it) } -> 1
+                          else -> 0
+                      }
+                      out.add(
+                          Action(label, tone) {
+                              try {
+                                  pi.send()
+                              } catch (e: Exception) {
+                              }
+                          }
+                      )
+                  }
+                  return out
+              }
+
+              private fun handle(sbn: StatusBarNotification) {
+                  if (sbn.packageName == packageName) return
+                  val n = sbn.notification ?: return
+                  if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+                  val ex = n.extras ?: return
+                  val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+                  val text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
+                  val cat = n.category
+                  val ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0
+                  val key = "n:" + sbn.key
+                  val pkg = sbn.packageName
+                  val showChrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+                  val chronoDown = ex.getBoolean("android.chronometerCountDown")
+                  val maxP = ex.getInt(Notification.EXTRA_PROGRESS_MAX)
+                  val prog = ex.getInt(Notification.EXTRA_PROGRESS)
+                  val indet = ex.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
+                  val acts = n.actions?.toList() ?: emptyList()
+                  val appIcon: Drawable? = try {
+                      packageManager.getApplicationIcon(pkg)
+                  } catch (e: Exception) {
+                      null
+                  }
+                  val big: Drawable? = try {
+                      n.getLargeIcon()?.loadDrawable(this)
+                  } catch (e: Exception) {
+                      null
+                  }
+
+                  // 1) llamadas
+                  if (cat == Notification.CATEGORY_CALL) {
+                      if (!Prefs.on(this, "call")) return
+                      val incoming = n.fullScreenIntent != null || (acts.size >= 2 && !showChrono) || (!showChrono && !ongoing)
+                      IslandHub.post(
+                          IslandEvent(
+                              key = key,
+                              kind = Kind.CALL,
+                              title = if (title.isEmpty()) "Llamada" else title,
+                              subtitle = if (incoming) "Llamada entrante" else if (showChrono) "En llamada" else text,
+                              emoji = "📞",
+                              icon = big,
+                              accent = C_GREEN,
+                              persistent = true,
+                              sticky = incoming,
+                              expandMs = if (incoming) 0L else 2600L,
+                              chronoBase = if (showChrono && !incoming) n.`when` else 0L,
+                              actions = toActions(acts),
+                              onTap = tap(n.contentIntent)
+                          )
+                      )
+                      return
+                  }
+
+                  // 2) temporizadores, cronometros y alarmas
+                  if (cat == Notification.CATEGORY_ALARM || cat == "stopwatch" || (ongoing && showChrono)) {
+                      val ringing = n.fullScreenIntent != null || (n.flags and Notification.FLAG_INSISTENT) != 0
+                      if (!ringing && !showChrono) return
+                      if (!Prefs.on(this, "timer")) return
+                      IslandHub.post(
+                          IslandEvent(
+                              key = key,
+                              kind = Kind.TIMER,
+                              title = if (title.isEmpty()) appName(pkg) else title,
+                              subtitle = text,
+                              emoji = if (cat == Notification.CATEGORY_ALARM) "⏰" else "⏱",
+                              accent = C_ORANGE,
+                              persistent = true,
+                              sticky = ringing,
+                              expandMs = if (ringing) 0L else 2200L,
+                              chronoBase = if (showChrono) n.`when` else 0L,
+                              chronoDown = chronoDown,
+                              actions = toActions(acts),
+                              onTap = tap(n.contentIntent)
+                          )
+                      )
+                      return
+                  }
+
+                  // 3) descargas, navegacion y progreso
+                  val hasProg = maxP > 0 && !indet
+                  if ((ongoing || cat == Notification.CATEGORY_PROGRESS) && (hasProg || cat == "navigation" || cat == "workout")) {
+                      if (!Prefs.on(this, "progress")) return
+                      IslandHub.post(
+                          IslandEvent(
+                              key = key,
+                              kind = Kind.PROGRESS,
+                              title = if (title.isEmpty()) appName(pkg) else title,
+                              subtitle = text,
+                              emoji = if (cat == "navigation") "🧭" else "⬇️",
+                              icon = big ?: appIcon,
+                              accent = 0xFF0A84FF.toInt(),
+                              progress = if (hasProg) prog * 100 / maxP else -1,
+                              persistent = true,
+                              onTap = tap(n.contentIntent)
+                          )
+                      )
+                      return
+                  }
+
+                  // 4) mensajes y avisos
+                  if (ongoing) return
+                  val msgCats = setOf("msg", "email", "social", "reminder", "event", "missed_call", "message")
+                  val allowAll = Prefs.on(this, "all", false)
+                  val blocked = setOf("promo", "sys", "err", "status", "service", "transport", "progress", "recommendation")
+                  val okCat = (cat != null && msgCats.contains(cat)) || (allowAll && !(cat != null && blocked.contains(cat)))
+                  if (!okCat) return
+                  if (!Prefs.on(this, "msg")) return
+                  if (title.isEmpty() && text.isEmpty()) return
+                  val rk = Ranking()
+                  val ranking = currentRanking
+                  if (ranking != null && ranking.getRanking(sbn.key, rk)) {
+                      if (rk.importance < NotificationManager.IMPORTANCE_DEFAULT) return
+                      if (!rk.matchesInterruptionFilter()) return
+                  }
+                  IslandHub.post(
+                      IslandEvent(
+                          key = key,
+                          kind = Kind.MESSAGE,
+                          title = if (title.isEmpty()) appName(pkg) else title,
+                          subtitle = text,
+                          emoji = "💬",
+                          icon = big ?: appIcon,
+                          expandMs = 4800L,
+                          onTap = tap(n.contentIntent)
+                      )
+                  )
+              }
+          }
+          EOF_13
+          cat > app/src/main/java/mx/escorcia/isla/Prefs.kt <<'EOF_14'
+          package mx.escorcia.isla
+
+          import android.content.Context
+
+          object Prefs {
+              private fun sp(c: Context) = c.getSharedPreferences("isla", Context.MODE_PRIVATE)
+
+              fun yOffset(c: Context): Int = sp(c).getInt("y", 10)
+              fun setYOffset(c: Context, v: Int) { sp(c).edit().putInt("y", v).apply() }
+
+              fun width(c: Context): Int = sp(c).getInt("w", 190)
+              fun setWidth(c: Context, v: Int) { sp(c).edit().putInt("w", v).apply() }
+
+              fun height(c: Context): Int = sp(c).getInt("hh", 34)
+              fun setHeight(c: Context, v: Int) { sp(c).edit().putInt("hh", v).apply() }
+
+              fun on(c: Context, k: String, def: Boolean = true): Boolean = sp(c).getBoolean("t_$k", def)
+              fun setOn(c: Context, k: String, v: Boolean) { sp(c).edit().putBoolean("t_$k", v).apply() }
+
+              fun enabled(c: Context): Boolean = sp(c).getBoolean("enabled", false)
+              fun setEnabled(c: Context, v: Boolean) { sp(c).edit().putBoolean("enabled", v).apply() }
+          }
+          EOF_14
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk IslaDinamica.apk
+          gh release create "v${{ github.run_number }}" IslaDinamica.apk --title "Isla Dinámica v${{ github.run_number }}" --notes "APK listo para instalar en tu Mate 80 Pro"
